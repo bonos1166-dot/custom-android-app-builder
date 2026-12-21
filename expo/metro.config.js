@@ -5,6 +5,8 @@ const config = getDefaultConfig(__dirname);
 
 // 3D: self-contained binary glTF models and HDR environment maps ship as assets.
 config.resolver.assetExts.push("glb", "hdr");
+// Face engine: model weights ship as binary assets and are read on the device, never fetched.
+config.resolver.assetExts.push("bin");
 
 // three.js runs on WebGPU (components/three, added by the expo-3d skill's install script): every bare `three` import, addons included, gets the WebGPU build.
 // Resolved per import, not when Metro starts: an app can lack three, and Metro keeps running when three is installed.

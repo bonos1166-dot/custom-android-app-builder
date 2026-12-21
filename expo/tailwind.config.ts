@@ -24,9 +24,13 @@ export default {
         destructive: { DEFAULT: semantic("destructive"), foreground: semantic("destructive-foreground") },
         border: semantic("border"),
         input: semantic("input"),
+        accent: { DEFAULT: semantic("accent"), foreground: semantic("accent-foreground") },
+        warn: semantic("warn"),
+        kiosk: { DEFAULT: semantic("kiosk"), soft: semantic("kiosk-soft"), text: semantic("kiosk-text"), dim: semantic("kiosk-dim") },
       },
       // Spacing steps (Space and rhythm): gap-item, px-margin, mt-group, pt-pause, …; mirrored as `space` in lib/theme.ts.
       spacing: { inline: "4px", stack: "8px", item: "12px", inset: "16px", margin: "20px", group: "32px", pause: "48px", hero: "96px" },
+      fontFamily: { fa: ["Vazirmatn_400Regular"], "fa-md": ["Vazirmatn_500Medium"], "fa-bd": ["Vazirmatn_700Bold"], "fa-xb": ["Vazirmatn_800ExtraBold"] },
       borderWidth: { hairline: hairlineWidth() },
       height: { hairline: hairlineWidth() },
       borderRadius: {

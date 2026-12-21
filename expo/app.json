@@ -1,13 +1,17 @@
 {
   "expo": {
-    "name": "Untitled",
+    "name": "آریانا حضور",
     "slug": "pf7c8efd4c641490f926a6289f1eed077",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "scheme": "pf7c8efd4c641490f926a6289f1eed077",
-    "platforms": ["ios", "android", "web"],
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ],
     "ios": {
       "supportsTablet": false,
       "requireFullScreen": true,
@@ -24,10 +28,34 @@
       "expo-status-bar",
       "expo-web-browser",
       "expo-image",
-      "expo-font"
+      "expo-font",
+      "expo-secure-store",
+      "expo-sharing",
+      [
+        "expo-localization",
+        {
+          "supportsRTL": true,
+          "forcesRTL": true
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "آریانا حضور برای شناسایی چهره کارکنان هنگام ثبت ورود و خروج از دوربین جلو استفاده می‌کند.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ]
     ],
     "android": {
-      "package": "app.pf7c8efd4c641490f926a6289f1eed077"
+      "package": "app.pf7c8efd4c641490f926a6289f1eed077",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon-foreground.png",
+        "backgroundColor": "#021F60"
+      },
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     }
   }
 }

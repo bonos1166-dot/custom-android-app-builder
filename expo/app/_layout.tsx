@@ -5,8 +5,9 @@ import Constants from "expo-constants";
 import { Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { colorScheme } from "nativewind";
-import { useLayoutEffect } from "react";
-import { Platform } from "react-native";
+import { Vazirmatn_400Regular, Vazirmatn_500Medium, Vazirmatn_700Bold, Vazirmatn_800ExtraBold, useFonts } from "@expo-google-fonts/vazirmatn";
+import { useEffect, useLayoutEffect } from "react";
+import { AppState, I18nManager, Platform, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { LovablePreviewErrorReporter } from "../components/lovable-preview-error-reporter";
@@ -19,6 +20,16 @@ import { ExpandHost } from "../components/ui/ExpandCard";
 import { ReduceMotionSync, useEntranceReady } from "../lib/motion";
 import { navigationThemes, useAppColorScheme } from "../lib/theme";
 import { ToastHost } from "../components/ui/Toast";
+import { ScannerOverlay } from "../components/face/ScannerOverlay";
+import { Reminders } from "../components/Reminders";
+import { syncDerived } from "../lib/repo";
+import { loadDB, useLoaded } from "../lib/store";
+
+// Persian reads right to left; the native shell is built RTL and this keeps a fresh install the same.
+if (Platform.OS !== "web" && !I18nManager.isRTL) {
+  I18nManager.allowRTL(true);
+  I18nManager.forceRTL(true);
+}
 
 // Only Quick view has a document; the phone's type check has no DOM types.
 declare const document: {
@@ -57,6 +68,20 @@ export const unstable_settings = {
 export default function RootLayout() {
   const scheme = useAppColorScheme();
   const entranceReady = useEntranceReady();
+  const [fontsLoaded, fontError] = useFonts({ Vazirmatn_400Regular, Vazirmatn_500Medium, Vazirmatn_700Bold, Vazirmatn_800ExtraBold });
+  const dataReady = useLoaded();
+
+  useEffect(() => {
+    // Records are read from the phone, then absences and forgotten check-outs are brought up to date.
+    const refresh = () => syncDerived().catch(() => {});
+    loadDB().then(refresh);
+    const sub = AppState.addEventListener("change", (state) => state === "active" && refresh());
+    const timer = setInterval(refresh, 10 * 60_000);
+    return () => {
+      sub.remove();
+      clearInterval(timer);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     // Native applies app.json's userInterfaceStyle itself; on web nothing reads it, so seed NativeWind's store.
@@ -71,7 +96,7 @@ export default function RootLayout() {
   }, [scheme]);
 
   // A few milliseconds on Android and web, while storage answers which screens have had their entrance.
-  if (!entranceReady) return null;
+  if (!entranceReady || !(fontsLoaded || fontError) || !dataReady) return <View style={{ flex: 1, backgroundColor: "#091842" }} />;
 
   return (
     // Native gesture components need this root, and Expo Router does not provide it.
@@ -85,14 +110,18 @@ export default function RootLayout() {
                 <ReduceMotionSync />
                 <OSBridge />
                 <StatusBar style="auto" />
-                <ExpandHost>
-                  <Stack
-                    screenOptions={{
-                      headerShown: false,
-                      ...platformStackOptions,
-                    }}
-                  />
-                </ExpandHost>
+                <View style={{ flex: 1, direction: "rtl" }}>
+                  <ExpandHost>
+                    <Stack
+                      screenOptions={{
+                        headerShown: false,
+                        ...platformStackOptions,
+                      }}
+                    />
+                  </ExpandHost>
+                  <ScannerOverlay />
+                </View>
+                <Reminders />
                 <ToastHost />
               </ThemeProvider>
             </LovableSimulatorGuard>

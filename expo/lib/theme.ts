@@ -11,43 +11,63 @@ export const space = { inline: 4, stack: 8, item: 12, inset: 16, margin: 20, gro
 export const hairline = StyleSheet.hairlineWidth;
 
 // Hex mirror of the RGB channels in global.css — change a token in both places.
+// The app's idea: a wall punch clock and its time card — navy enamel, cool grey paper, the green "accepted" lamp.
 export const palette = {
   light: {
-    background: "#f2f2f7",
-    foreground: "#000000",
+    background: "#f3f5f9",
+    foreground: "#0f1b3d",
     card: "#ffffff",
-    cardForeground: "#000000",
-    primary: "#0040dd",
+    cardForeground: "#0f1b3d",
+    primary: "#1b2f6b",
     primaryForeground: "#ffffff",
-    secondary: "#e5e5ea",
-    secondaryForeground: "#000000",
-    muted: "#e5e5ea",
-    mutedForeground: "#5c5c61",
-    destructive: "#d70015",
+    secondary: "#e6eaf1",
+    secondaryForeground: "#0f1b3d",
+    muted: "#e6eaf1",
+    mutedForeground: "#525c76",
+    destructive: "#b4232c",
     destructiveForeground: "#ffffff",
-    border: "#e7e7e8",
-    input: "#e5e5ea",
+    border: "#dde2eb",
+    input: "#e9edf3",
+    accent: "#187a50",
+    accentForeground: "#ffffff",
+    warn: "#925e0c",
+    kiosk: "#091842",
+    kioskSoft: "#162a64",
+    kioskText: "#ffffff",
+    kioskDim: "#aebbde",
+    lamp: "#4fd39a",
   },
   dark: {
-    background: "#000000",
-    foreground: "#ffffff",
-    card: "#1c1c1e",
-    cardForeground: "#ffffff",
-    primary: "#409cff",
-    primaryForeground: "#000000",
-    secondary: "#2c2c2e",
-    secondaryForeground: "#ffffff",
-    muted: "#2c2c2e",
-    mutedForeground: "#98989d",
-    destructive: "#ff453a",
-    destructiveForeground: "#000000",
-    border: "#38383a",
-    input: "#2c2c2e",
+    background: "#0a1020",
+    foreground: "#eef2fa",
+    card: "#131b31",
+    cardForeground: "#eef2fa",
+    primary: "#8fb0ff",
+    primaryForeground: "#0a1020",
+    secondary: "#1c2640",
+    secondaryForeground: "#eef2fa",
+    muted: "#1c2640",
+    mutedForeground: "#9aa6c0",
+    destructive: "#ff7878",
+    destructiveForeground: "#0a1020",
+    border: "#26314d",
+    input: "#1c2640",
+    accent: "#54c894",
+    accentForeground: "#081c14",
+    warn: "#f0b84a",
+    kiosk: "#091842",
+    kioskSoft: "#162a64",
+    kioskText: "#ffffff",
+    kioskDim: "#aebbde",
+    lamp: "#4fd39a",
   },
 } as const;
 
+/** Vazirmatn carries every label; the weight is chosen by family name because React Native has no synthetic weights for it. */
+export const font = { regular: "Vazirmatn_400Regular", medium: "Vazirmatn_500Medium", bold: "Vazirmatn_700Bold", heavy: "Vazirmatn_800ExtraBold" } as const;
+
 export type ColorScheme = keyof typeof palette;
-export type ThemeColors = (typeof palette)[ColorScheme];
+export type ThemeColors = { [K in keyof (typeof palette)["light"]]: string };
 
 // NativeWind's store is what `dark:` utilities read, so hook colors and utilities cannot disagree.
 export function useAppColorScheme(): ColorScheme {

@@ -1,0 +1,187 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+html,body{margin:0;height:100%;background:#091842;overflow:hidden}
+video{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+</style>
+</head>
+<body>
+<video id="v" autoplay playsinline muted></video>
+<script>/*__FACEAPI__*/</script>
+<script>
+// Face engine: runs entirely inside this page, on the device. No network request is ever made.
+(function () {
+  var MANIFESTS = /*__MANIFESTS__*/{};
+  var RN = window.ReactNativeWebView;
+  function post(m) {
+    var s = JSON.stringify(m);
+    if (RN) RN.postMessage(s);
+    else if (window.parent !== window) window.parent.postMessage(s, "*");
+  }
+  window.onerror = function (msg) { post({ t: "err", msg: String(msg) }); };
+  window.onunhandledrejection = function (e) { post({ t: "err", msg: String(e.reason && e.reason.message || e.reason) }); };
+
+  var video = document.getElementById("v");
+  var parts = {};
+  var buffers = {};
+  var loaded = false;
+  var running = false;
+  var stream = null;
+  var pending = [];
+  var opts = null;
+  var probe = document.createElement("canvas");
+  probe.width = 48; probe.height = 48;
+  var pctx = probe.getContext("2d", { willReadFrequently: true });
+
+  function b64ToBuffer(b64) {
+    var bin = atob(b64);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out.buffer;
+  }
+
+  async function loadNet(net, name) {
+    var specs = [];
+    MANIFESTS[name].forEach(function (g) { specs = specs.concat(g.weights); });
+    var map = faceapi.tf.io.decodeWeights(buffers[name], specs);
+    net.loadFromWeightMap(map);
+    delete buffers[name];
+  }
+
+  async function init() {
+    if (loaded) { post({ t: "loaded", backend: faceapi.tf.getBackend() }); return; }
+    try {
+      await faceapi.tf.setBackend("webgl");
+      await faceapi.tf.ready();
+    } catch (e) {
+      await faceapi.tf.setBackend("cpu");
+      await faceapi.tf.ready();
+    }
+    await loadNet(faceapi.nets.tinyFaceDetector, "detector");
+    await loadNet(faceapi.nets.faceLandmark68Net, "landmarks");
+    await loadNet(faceapi.nets.faceRecognitionNet, "recognition");
+    opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+    // Warm the three networks once so the first real frame is not slow.
+    var warm = document.createElement("canvas");
+    warm.width = 160; warm.height = 160;
+    warm.getContext("2d").fillRect(0, 0, 160, 160);
+    try { await faceapi.detectAllFaces(warm, opts).withFaceLandmarks().withFaceDescriptors(); } catch (e) {}
+    loaded = true;
+    post({ t: "loaded", backend: faceapi.tf.getBackend() });
+  }
+
+  async function start() {
+    if (running) return;
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("no-camera-api");
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+      video.srcObject = stream;
+      await video.play();
+      running = true;
+      post({ t: "cam", ok: true });
+      loop();
+    } catch (e) {
+      post({ t: "cam", ok: false, err: String(e && e.name || e) });
+    }
+  }
+
+  function stop() {
+    running = false;
+    pending = [];
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    stream = null;
+    video.srcObject = null;
+  }
+
+  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+  function eyeRatio(p, i) { return (dist(p[i + 1], p[i + 5]) + dist(p[i + 2], p[i + 4])) / (2 * dist(p[i], p[i + 3]) || 1); }
+
+  function measure(det, vw, vh) {
+    var box = det.detection.box;
+    var p = det.landmarks.positions;
+    pctx.drawImage(video, box.x, box.y, box.width, box.height, 0, 0, 48, 48);
+    var px = pctx.getImageData(0, 0, 48, 48).data;
+    var g = new Float32Array(48 * 48);
+    var sum = 0;
+    for (var i = 0; i < g.length; i++) { g[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]; sum += g[i]; }
+    var lap = 0, lapSq = 0, n = 0;
+    for (var y = 1; y < 47; y++) for (var x = 1; x < 47; x++) {
+      var k = y * 48 + x;
+      var v = 4 * g[k] - g[k - 1] - g[k + 1] - g[k - 48] - g[k + 48];
+      lap += v; lapSq += v * v; n++;
+    }
+    var mean = lap / n;
+    return {
+      size: box.height / vh,
+      cx: 1 - (box.x + box.width / 2) / vw,
+      cy: (box.y + box.height / 2) / vh,
+      ear: (eyeRatio(p, 36) + eyeRatio(p, 42)) / 2,
+      yaw: (p[30].x - (p[0].x + p[16].x) / 2) / ((p[16].x - p[0].x) || 1),
+      bright: sum / g.length,
+      sharp: lapSq / n - mean * mean
+    };
+  }
+
+  function thumbOf(box, vw, vh) {
+    var side = Math.min(Math.max(box.width, box.height) * 1.6, vw, vh);
+    var sx = Math.max(0, Math.min(vw - side, box.x + box.width / 2 - side / 2));
+    var sy = Math.max(0, Math.min(vh - side, box.y + box.height / 2 - side * 0.55));
+    var c = document.createElement("canvas");
+    c.width = 160; c.height = 160;
+    c.getContext("2d").drawImage(video, sx, sy, side, side, 0, 0, 160, 160);
+    return c.toDataURL("image/jpeg", 0.72);
+  }
+
+  async function loop() {
+    if (!running) return;
+    var t0 = Date.now();
+    try {
+      var vw = video.videoWidth, vh = video.videoHeight;
+      if (vw && vh) {
+        var want = pending.shift();
+        var dets;
+        if (want) dets = await faceapi.detectAllFaces(video, opts).withFaceLandmarks().withFaceDescriptors();
+        else dets = await faceapi.detectAllFaces(video, opts).withFaceLandmarks();
+        // Faces far in the background are not the person at the clock.
+        dets = dets.filter(function (d) { return d.detection.box.height / vh > 0.1; });
+        dets.sort(function (a, b) { return b.detection.box.area - a.detection.box.area; });
+        var frame = { t: "f", n: dets.length, size: 0, cx: 0.5, cy: 0.5, ear: 0, yaw: 0, bright: 0, sharp: 0, ts: Date.now() };
+        if (dets.length) { var m = measure(dets[0], vw, vh); for (var k in m) frame[k] = Math.round(m[k] * 1000) / 1000; }
+        post(frame);
+        if (want) {
+          if (dets.length === 1) {
+            var d = Array.prototype.map.call(dets[0].descriptor, function (x) { return Math.round(x * 100000) / 100000; });
+            post({ t: "cap", id: want.id, ok: true, d: d, thumb: want.thumb ? thumbOf(dets[0].detection.box, vw, vh) : undefined, frame: frame });
+          } else post({ t: "cap", id: want.id, ok: false, n: dets.length });
+        }
+      }
+    } catch (e) {
+      post({ t: "err", msg: String(e && e.message || e) });
+    }
+    setTimeout(loop, Math.max(20, 90 - (Date.now() - t0)));
+  }
+
+  function handle(m) {
+    if (m.t === "w") {
+      (parts[m.name] = parts[m.name] || []).push(m.b64);
+      if (m.last) { buffers[m.name] = b64ToBuffer(parts[m.name].join("")); delete parts[m.name]; post({ t: "wok", name: m.name }); }
+    } else if (m.t === "init") init().catch(function (e) { post({ t: "err", msg: "init: " + String(e && e.message || e) }); });
+    else if (m.t === "start") start();
+    else if (m.t === "stop") stop();
+    else if (m.t === "capture") pending.push({ id: m.id, thumb: !!m.thumb });
+  }
+  window.__host = handle;
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent) return;
+    var m = e.data;
+    if (typeof m === "string") { try { m = JSON.parse(m); } catch (err) { return; } }
+    if (m && m.t) handle(m);
+  });
+  post({ t: "ready", loaded: loaded });
+})();
+</script>
+</body>
+</html>
