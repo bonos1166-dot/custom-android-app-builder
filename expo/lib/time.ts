@@ -131,3 +131,15 @@ export function hoursText(min: number): string {
 export function money(amount: number): string {
   return `${fa(Math.round(amount).toLocaleString("en-US").replace(/,/g, "٬"))} تومان`;
 }
+/** Hours as people type them: "180", "7.5", "7:30" → minutes. */
+export function parseHours(s: string): number | null {
+  const t = toLatinDigits(s).trim();
+  const m = /^(\d{1,4})\s*:\s*(\d{1,2})$/.exec(t);
+  if (m) return Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
+  const n = parseNumber(t);
+  return n == null || n < 0 ? null : Math.round(n * 60);
+}
+/** Minutes as an editable hours value: 10800 → "180", 450 → "7:30". */
+export function hoursInput(min: number): string {
+  return min % 60 === 0 ? String(min / 60) : `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`;
+}

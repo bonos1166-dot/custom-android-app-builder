@@ -496,3 +496,21 @@ export async function logBackup(kind: "backup" | "restore", bytes: number, summa
     log(d, "manager", `backup.${kind}`, "backup", summary);
   });
 }
+
+/** Rules for this month and, as the default, for every later month. Earlier months keep their own. */
+export async function updateRules(patch: Partial<MonthPolicy>, changed: string): Promise<void> {
+  const month = monthKeyOf(Date.now());
+  const settled = getDB().settlements.some((s) => s.month === month);
+  const { month: _m, ...defaults } = patch;
+  await mutate(["settings", "policies", "audit"], (d) => {
+    d.settings = { ...d.settings, ...defaults };
+    if (!settled) {
+      const p = ensurePolicy(d, month);
+      d.policies = d.policies.map((x) => (x.month === month ? { ...p, ...patch, month } : x));
+    }
+    // Months after this one that were already opened follow the new default too.
+    d.policies = d.policies.map((x) => (x.month > month ? { ...x, ...patch, month: x.month } : x));
+    log(d, "manager", "rules.update", "policy", `قوانین محاسبه تغییر کرد (${settled ? "از ماه آینده" : `از ${monthLabel(month)}`})`, { after: changed });
+  });
+  await syncDerived();
+}
