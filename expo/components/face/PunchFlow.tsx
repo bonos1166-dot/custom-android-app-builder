@@ -3,7 +3,7 @@ import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Avatar, Icon, T } from "@/components/kit";
-import { success as hapticSuccess } from "@/lib/haptics";
+import { impact as hapticImpact, success as hapticSuccess, tick as hapticTick } from "@/lib/haptics";
 import { pickChallenges, startLiveness, stepLiveness, type LiveState } from "@/lib/face/liveness";
 import { euclidean, matchFace } from "@/lib/face/match";
 import { capture, closeScanner, onFrame, startCamera, stopCamera, type CaptureResult } from "@/lib/face/service";
@@ -22,7 +22,7 @@ type View_ = { kind: "scan"; prompt: string; tone: "idle" | "good" | "warn"; ste
 
 const FAIL_TEXT: Record<Failure, { title: string; body?: string }> = {
   unknown: { title: "چهره شناسایی نشد.", body: "لطفاً مقابل دوربین قرار بگیرید." },
-  liveness: { title: "احراز هویت تأیید نشد.", body: "ثبت تردد امکان‌پذیر نیست." },
+  liveness: { title: "احراز هویت تأیید نشد.", body: "حرکت خواسته‌شده دیده نشد. در نور مناسب، روبه‌روی دوربین دوباره تلاش کنید." },
   empty: { title: "هنوز چهره‌ای ثبت نشده است.", body: "مدیر باید ابتدا چهره کارکنان را در پنل مدیریت ثبت کند." },
   duplicate: { title: "تردد شما لحظاتی پیش ثبت شده است." },
   clock: { title: "ساعت گوشی تغییر کرده است.", body: "تا بررسی مدیر، ثبت تردد امکان‌پذیر نیست." },
@@ -43,10 +43,12 @@ export function PunchFlow() {
     let alive = true;
     let lastFace = Date.now();
     let shown = "";
+    let step = 0;
 
     const fail = (reason: Failure, waitSec?: number) => {
       if (!alive) return;
       stopCamera();
+      hapticImpact();
       setView({ kind: "fail", reason, waitSec });
     };
 
@@ -100,6 +102,9 @@ export function PunchFlow() {
       const p = livePrompt(live);
       const key = `${p.prompt}|${live.index}`;
       if (key !== shown) {
+        // Each passed movement is felt, so the person knows to go on without reading.
+        if (live.index > step) hapticTick();
+        step = live.index;
         shown = key;
         setView({ kind: "scan", prompt: p.prompt, tone: p.tone, step: live.index, busy: false });
       }

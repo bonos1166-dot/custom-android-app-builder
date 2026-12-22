@@ -2,7 +2,7 @@
 import type { FaceSettings } from "../types";
 
 /** One camera frame as the engine measures it. `yaw` is the nose's sideways offset over the face width (image coordinates, not mirrored). */
-export type Frame = { n: number; size: number; cx: number; cy: number; ear: number; yaw: number; bright: number; sharp: number; ts: number };
+export type Frame = { n: number; size: number; cx: number; cy: number; ear: number; yaw: number; bright: number; sharp: number; ts: number; /** Time the engine spent on this frame, in ms. */ ms?: number };
 
 export type Challenge = "blink" | "left" | "right";
 export type Hint = "none" | "multi" | "closer" | "center" | "dark" | "bright" | "blur" | "straight" | "hold";
@@ -22,6 +22,9 @@ export type LiveState = {
   turned: number;
   lostSince: number | null;
   multiFrames: number;
+  /** The head turn asked for instead when a blink cannot be seen (slow phone, glasses, narrow eyes). */
+  fallback: Challenge;
+  swapped: boolean;
   fail?: "timeout" | "multi" | "lost";
   passed: Challenge[];
 };
@@ -32,27 +35,28 @@ export function pickChallenges(count: number, random: () => number = Math.random
   return random() < 0.5 ? ["blink", turn] : [turn, "blink"];
 }
 
-export function startLiveness(challenges: Challenge[]): LiveState {
-  return { phase: "align", hint: "none", challenges, index: 0, steady: 0, baseEar: 0, baseYaw: 0, earSamples: [], challengeStart: 0, eyesClosed: false, turned: 0, lostSince: null, multiFrames: 0, passed: [] };
+export function startLiveness(challenges: Challenge[], random: () => number = Math.random): LiveState {
+  const fallback: Challenge = challenges.includes("left") ? "right" : challenges.includes("right") ? "left" : random() < 0.5 ? "left" : "right";
+  return { phase: "align", hint: "none", challenges: [...challenges], fallback, swapped: false, index: 0, steady: 0, baseEar: 0, baseYaw: 0, earSamples: [], challengeStart: 0, eyesClosed: false, turned: 0, lostSince: null, multiFrames: 0, passed: [] };
 }
 
-const STEADY_FRAMES = 5;
+const STEADY_FRAMES = 3;
+/** A face a little off straight still starts the check: the camera is rarely exactly in front. */
+export const STRAIGHT_LIMIT = 0.13;
+/** How long a blink is waited for before a head turn is asked instead. */
+export const BLINK_WAIT_MS = 3500;
 
 export function qualityHint(f: Frame, cfg: FaceSettings): Hint {
   if (f.n === 0) return "none";
   if (f.n > 1) return "multi";
   if (f.size < cfg.minFaceSize) return "closer";
-  if (Math.abs(f.cx - 0.5) > 0.2 || Math.abs(f.cy - 0.5) > 0.22) return "center";
+  if (Math.abs(f.cx - 0.5) > 0.27 || Math.abs(f.cy - 0.5) > 0.27) return "center";
   if (f.bright < cfg.minBrightness) return "dark";
   if (f.bright > cfg.maxBrightness) return "bright";
   if (f.sharp < cfg.minSharpness) return "blur";
   return "hold";
 }
 
-function median(a: number[]): number {
-  const s = [...a].sort((x, y) => x - y);
-  return s[Math.floor(s.length / 2)] ?? 0;
-}
 
 export function stepLiveness(prev: LiveState, f: Frame, cfg: FaceSettings): LiveState {
   if (prev.phase === "done" || prev.phase === "failed") return prev;
@@ -72,7 +76,7 @@ export function stepLiveness(prev: LiveState, f: Frame, cfg: FaceSettings): Live
     if (s.phase !== "align") {
       s.lostSince = s.lostSince ?? f.ts;
       // The face left mid-check: the person in front may have changed, so the check starts over as a failure.
-      if (f.ts - s.lostSince > 1200) return { ...s, phase: "failed", fail: "lost" };
+      if (f.ts - s.lostSince > 2500) return { ...s, phase: "failed", fail: "lost" };
     }
     return s;
   }
@@ -81,12 +85,13 @@ export function stepLiveness(prev: LiveState, f: Frame, cfg: FaceSettings): Live
   if (s.phase === "align") {
     const hint = qualityHint(f, cfg);
     if (hint !== "hold") return { ...s, hint, steady: 0, earSamples: [] };
-    if (Math.abs(f.yaw) > 0.07) return { ...s, hint: "straight", steady: 0, earSamples: [] };
+    if (Math.abs(f.yaw) > STRAIGHT_LIMIT) return { ...s, hint: "straight", steady: 0, earSamples: [] };
     s.hint = "hold";
     s.steady += 1;
     s.earSamples = [...s.earSamples, f.ear];
     if (s.steady >= STEADY_FRAMES) {
-      s.baseEar = median(s.earSamples);
+      // Open eyes are the widest reading of the still moment.
+      s.baseEar = Math.max(...s.earSamples);
       s.baseYaw = f.yaw;
       s.phase = s.challenges.length ? "challenge" : "done";
       s.challengeStart = f.ts;
@@ -103,7 +108,16 @@ export function stepLiveness(prev: LiveState, f: Frame, cfg: FaceSettings): Live
     if (c === "blink") {
       // Eyes must close and open again after the prompt; a printed face never does.
       if (!s.eyesClosed && f.ear < s.baseEar * cfg.blinkRatio) s.eyesClosed = true;
-      else if (s.eyesClosed && f.ear > s.baseEar * 0.9) ok = true;
+      else if (s.eyesClosed && f.ear > s.baseEar * Math.min(0.95, cfg.blinkRatio + 0.08)) ok = true;
+      else if (!s.eyesClosed && f.ear > s.baseEar) s.baseEar = f.ear;
+      if (!ok && !s.eyesClosed && f.ts - s.challengeStart > BLINK_WAIT_MS) {
+        // No blink seen: the camera may be too slow to catch one. A head turn proves the same thing.
+        s.challenges = s.challenges.map((x, i) => (i === s.index ? s.fallback : x));
+        s.swapped = true;
+        s.challengeStart = f.ts;
+        s.turned = 0;
+        return s;
+      }
     } else {
       // A real nose moves sideways across the face when the head turns; a tilted flat picture keeps it centred.
       const delta = f.yaw - s.baseYaw;
@@ -127,7 +141,7 @@ export function stepLiveness(prev: LiveState, f: Frame, cfg: FaceSettings): Live
 
   // recenter
   if (f.ts - s.challengeStart > cfg.challengeSeconds * 1000) return { ...s, phase: "failed", fail: "timeout" };
-  if (Math.abs(f.yaw - s.baseYaw) < 0.05) {
+  if (Math.abs(f.yaw - s.baseYaw) < 0.07) {
     s.challengeStart = f.ts;
     s.phase = s.index >= s.challenges.length ? "done" : "challenge";
   }

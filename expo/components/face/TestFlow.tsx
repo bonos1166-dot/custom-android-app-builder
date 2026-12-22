@@ -60,7 +60,7 @@ export function TestFlow() {
           </View>
         ))}
         {frame && frame.n > 0 ? (
-          <T size={13} className="text-kiosk-dim">{`اندازه ${fa(frame.size.toFixed(2))} · روشنایی ${fa(Math.round(frame.bright))} · وضوح ${fa(Math.round(frame.sharp))} · چشم ${fa(frame.ear.toFixed(2))} · چرخش ${fa(frame.yaw.toFixed(2))}`}</T>
+          <T size={13} className="text-kiosk-dim">{`اندازه ${fa(frame.size.toFixed(2))} · روشنایی ${fa(Math.round(frame.bright))} · وضوح ${fa(Math.round(frame.sharp))} · چشم ${fa(frame.ear.toFixed(2))} · چرخش ${fa(frame.yaw.toFixed(2))}${frame.ms ? ` · سرعت ${fa(frame.ms)} میلی‌ثانیه` : ""}`}</T>
         ) : null}
       </View>
     </CameraStage>

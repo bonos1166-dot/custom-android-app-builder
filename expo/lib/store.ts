@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
 
 import { setDigitMode } from "./time";
-import { TABLES, defaultSettings, emptyDB, type DB, type TableName } from "./types";
+import { TABLES, defaultSettings, emptyDB, type AppSettings, type DB, type TableName } from "./types";
 
 const PREFIX = "ah:v1:";
 
@@ -53,11 +53,24 @@ function persist(tables: readonly TableName[]): Promise<void> {
   return writing;
 }
 
+/** Fills settings saved by an older version with today's defaults. */
+function upgradeSettings(saved: Partial<AppSettings>, now: number): { settings: AppSettings; migrated: boolean } {
+  const d = defaultSettings(now);
+  const old: Partial<AppSettings["face"]> = saved.face ?? {};
+  const settings: AppSettings = { ...d, ...saved, face: { ...d.face, ...old } };
+  if ((saved.schema ?? 1) >= 2) return { settings, migrated: false };
+  // The first release's movement and image-quality limits were too strict for real phones: take the new ones, keep the owner's match settings.
+  settings.face = { ...d.face, matchThreshold: old.matchThreshold ?? d.face.matchThreshold, margin: old.margin ?? d.face.margin, livenessEnabled: old.livenessEnabled ?? d.face.livenessEnabled, challenges: old.challenges ?? d.face.challenges };
+  settings.schema = 2;
+  return { settings, migrated: true };
+}
+
 export async function loadDB(): Promise<void> {
   const now = Date.now();
   const next = emptyDB(now);
   const rows = await AsyncStorage.multiGet(TABLES.map((t) => PREFIX + t));
   let fresh = true;
+  let migrated = false;
   for (const [key, value] of rows) {
     if (value == null) continue;
     fresh = false;
@@ -65,8 +78,9 @@ export async function loadDB(): Promise<void> {
     try {
       const parsed = JSON.parse(value);
       if (table === "settings") {
-        const d = defaultSettings(now);
-        next.settings = { ...d, ...parsed, face: { ...d.face, ...(parsed.face ?? {}) } };
+        const up = upgradeSettings(parsed, now);
+        next.settings = up.settings;
+        migrated = up.migrated;
       } else (next[table] as unknown[]) = parsed;
     } catch {
       // A damaged table is left empty rather than stopping the clock from opening.
@@ -75,7 +89,7 @@ export async function loadDB(): Promise<void> {
   db = next;
   setDigitMode(db.settings.digits);
   loaded = true;
-  if (fresh) await persist(["settings"]);
+  if (fresh || migrated) await persist(["settings"]);
   emit();
 }
 
@@ -93,7 +107,7 @@ export function mutate(tables: readonly TableName[], recipe: (draft: DB) => void
 
 /** Replaces everything (restore from a backup). */
 export async function replaceDB(next: DB): Promise<void> {
-  db = next;
+  db = { ...next, settings: upgradeSettings(next.settings, Date.now()).settings };
   setDigitMode(db.settings.digits);
   emit();
   await persist(TABLES);

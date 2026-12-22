@@ -133,7 +133,7 @@ describe("face matching and liveness", () => {
   const frame = (o: Partial<Frame>, ts: number): Frame => ({ n: 1, size: 0.4, cx: 0.5, cy: 0.5, ear: 0.3, yaw: 0, bright: 120, sharp: 40, ts, ...o });
   test("a still picture never passes: no blink, no turn", () => {
     let s = startLiveness(["blink", "left"]);
-    for (let t = 0; t < 9000; t += 100) s = stepLiveness(s, frame({}, t), cfg);
+    for (let t = 0; t < 15000; t += 100) s = stepLiveness(s, frame({}, t), cfg);
     expect(s.phase).toBe("failed");
     expect(s.fail).toBe("timeout");
   });
@@ -151,6 +151,34 @@ describe("face matching and liveness", () => {
     feed({ yaw: 0.14 }, 3);
     expect(s.phase).toBe("recenter");
     feed({ yaw: 0.01 }, 1);
+    expect(s.phase).toBe("done");
+  });
+  test("when no blink is seen, a head turn is asked instead and passes", () => {
+    let s = startLiveness(["blink"], () => 0.1);
+    let t = 0;
+    const feed = (o: Partial<Frame>, n = 1) => {
+      for (let i = 0; i < n; i++) s = stepLiveness(s, frame(o, (t += 100)), cfg);
+    };
+    feed({}, 4);
+    expect(s.challenges).toEqual(["blink"]);
+    feed({}, 40);
+    expect(s.challenges).toEqual(["left"]);
+    expect(s.phase).toBe("challenge");
+    feed({ yaw: 0.12 }, 2);
+    feed({ yaw: 0 }, 1);
+    expect(s.phase).toBe("done");
+    expect(s.passed).toEqual(["left"]);
+  });
+  test("a face slightly off straight and a mild blink are still accepted", () => {
+    let s = startLiveness(["blink"]);
+    let t = 0;
+    const feed = (o: Partial<Frame>, n = 1) => {
+      for (let i = 0; i < n; i++) s = stepLiveness(s, frame(o, (t += 100)), cfg);
+    };
+    feed({ yaw: 0.1 }, 4);
+    expect(s.phase).toBe("challenge");
+    feed({ yaw: 0.1, ear: 0.22 }, 1);
+    feed({ yaw: 0.1, ear: 0.3 }, 1);
     expect(s.phase).toBe("done");
   });
   test("a second face aborts the check", () => {
