@@ -15,6 +15,7 @@ export const CHALLENGES: Record<Challenge, string> = {
   blink: "پلک بزنید",
   left: "سر خود را به چپ بچرخانید",
   right: "سر خود را به راست بچرخانید",
+  any: "پلک بزنید یا سر را کمی بچرخانید",
 };
 
 export function livePrompt(s: LiveState): { prompt: string; tone: "idle" | "good" | "warn" } {

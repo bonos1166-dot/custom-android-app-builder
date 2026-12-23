@@ -115,7 +115,7 @@ export function capture(thumb = false): Promise<CaptureResult> {
     const timer = setTimeout(() => {
       captures.delete(id);
       resolve({ ok: false });
-    }, 5000);
+    }, 12000);
     captures.set(id, (r) => {
       clearTimeout(timer);
       resolve(r);

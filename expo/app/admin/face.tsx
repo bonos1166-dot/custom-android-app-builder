@@ -62,8 +62,8 @@ export default function FaceSettingsScreen() {
 
       <Section title="تشخیص زنده‌بودن">
         <View className="gap-item px-inset py-item">
-          <Toggle label="چالش حرکتی هنگام ثبت تردد" detail="پلک‌زدن و چرخاندن سر به جهت تصادفی" value={live} onChange={setLive} />
-          {live ? <Choice value={count} onChange={setCount} options={[{ label: "یک چالش", value: "1" }, { label: "دو چالش", value: "2" }]} /> : <T size={13} className="text-warn">با خاموش کردن چالش، عکس یا ویدئوی چهره راحت‌تر پذیرفته می‌شود.</T>}
+          <Toggle label="چالش حرکتی هنگام ثبت تردد" detail="حرکتی که عکس یا تصویر چاپی نمی‌تواند انجام دهد" value={live} onChange={setLive} />
+          {live ? <Choice value={count} onChange={setCount} options={[{ label: "یک حرکت (سریع)", value: "1" }, { label: "دو حرکت (سخت‌گیرانه)", value: "2" }]} /> : <T size={13} className="text-warn">با خاموش کردن چالش، عکس یا ویدئوی چهره راحت‌تر پذیرفته می‌شود.</T>}
         </View>
       </Section>
 

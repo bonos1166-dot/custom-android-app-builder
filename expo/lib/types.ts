@@ -237,7 +237,7 @@ export type TableName = (typeof TABLES)[number];
 
 export function defaultSettings(now: number): AppSettings {
   return {
-    schema: 2,
+    schema: 3,
     shopName: "کافی‌نت آریانا",
     digits: "fa",
     workStart: 8 * 60,
@@ -258,17 +258,17 @@ export function defaultSettings(now: number): AppSettings {
     duplicateGuardSec: 120,
     resultSeconds: 6,
     face: {
-      matchThreshold: 0.5,
-      margin: 0.05,
+      matchThreshold: 0.54,
+      margin: 0.04,
       livenessEnabled: true,
-      challenges: 2,
+      challenges: 1,
       blinkRatio: 0.8,
-      turnDelta: 0.08,
+      turnDelta: 0.07,
       minFaceSize: 0.2,
       minBrightness: 35,
       maxBrightness: 240,
-      minSharpness: 3,
-      challengeSeconds: 8,
+      minSharpness: 2,
+      challengeSeconds: 7,
     },
     notifyCheckout: false,
     notifyMorning: false,

@@ -58,20 +58,28 @@ export function PunchFlow() {
       const a = await first;
       let b = await capture();
       if (!b.ok) b = await capture();
-      if (!a?.ok || !b.ok) {
+      if (!b.ok) {
         await logAttempt({ result: "unknown" });
         return fail("unknown");
       }
-      const ma = matchFace(a.d, enrolled, cfg.matchThreshold, cfg.margin);
-      const mb = matchFace(b.d, enrolled, cfg.matchThreshold, cfg.margin);
-      // The same enrolled person must be in front of the camera before and after the movement checks.
-      const same = ma.employeeId != null && ma.employeeId === mb.employeeId && euclidean(a.d, b.d) <= cfg.matchThreshold + 0.1;
+      const strict = (d: number[]) => matchFace(d, enrolled, cfg.matchThreshold, cfg.margin);
+      // After a movement the head may still be a little turned, so that frame only has to be the same person, not a perfect match.
+      const loose = (d: number[]) => matchFace(d, enrolled, cfg.matchThreshold + 0.08, 0);
+      let ma = a?.ok ? strict(a.d) : strict(b.d);
+      let other = a?.ok ? loose(b.d) : ma;
+      if (a?.ok && !ma.employeeId) {
+        // The still frame was a poor one: the frame after the movement may identify, with the still one as the looser check.
+        ma = strict(b.d);
+        other = loose(a.d);
+      }
+      // The same enrolled person must be in front of the camera before and after the movement check.
+      const same = ma.employeeId != null && ma.employeeId === other.employeeId && (!a?.ok || euclidean(a.d, b.d) <= cfg.matchThreshold + 0.1);
       if (!same || !ma.employeeId) {
-        await logAttempt({ result: "unknown", distance: Math.min(ma.distance, mb.distance) });
+        await logAttempt({ result: "unknown", distance: ma.distance });
         return fail("unknown");
       }
-      const distance = Math.max(ma.distance, mb.distance);
-      const confidence = Math.min(ma.confidence, mb.confidence);
+      const distance = ma.distance;
+      const confidence = ma.confidence;
       const result = await recordPunch(ma.employeeId, { distance, confidence, liveness: live.passed });
       if (!alive) return;
       if (!result.ok) return fail(result.reason, result.waitSec);

@@ -37,9 +37,17 @@ export default function AdminLayout() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   useEffect(() => {
-    // The shared phone is left on the counter: the panel locks as soon as the app leaves the foreground.
-    const sub = AppState.addEventListener("change", (s) => s !== "active" && setUnlocked(false));
-    return () => sub.remove();
+    // The shared phone is left on the counter: the panel locks shortly after the app leaves the foreground.
+    // A short absence (the camera permission dialog, a share sheet) does not lock it.
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const sub = AppState.addEventListener("change", (s) => {
+      if (timer) clearTimeout(timer);
+      timer = s === "active" ? null : setTimeout(() => setUnlocked(false), 20_000);
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      sub.remove();
+    };
   }, []);
   const screens = Object.entries(TITLES).map(([name, title]) => <Stack.Screen key={name} name={name} options={{ title }} />);
   return (

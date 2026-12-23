@@ -67,7 +67,7 @@ video{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;tra
     await loadNet(faceapi.nets.faceRecognitionNet, "recognition");
     opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.4 });
     // Following the face between captures uses a smaller input, so blinks and turns are seen on slow phones too.
-    trackOpts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 });
+    trackOpts = new faceapi.TinyFaceDetectorOptions({ inputSize: 192, scoreThreshold: 0.4 });
     // Warm the three networks once so the first real frame is not slow.
     var warm = document.createElement("canvas");
     warm.width = 160; warm.height = 160;

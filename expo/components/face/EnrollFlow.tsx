@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { qualityHint, startLiveness, stepLiveness, type Frame, type LiveState } from "@/lib/face/liveness";
+import { ENROLL_POSES, enrollCheck, poseReached, type Pose } from "@/lib/face/enroll";
 import { euclidean, matchFace } from "@/lib/face/match";
 import { FACE_MODEL, capture, closeScanner, onFrame, startCamera, stopCamera } from "@/lib/face/service";
 import { enrollFace, loadEnrolled } from "@/lib/repo";
@@ -9,32 +9,18 @@ import { impact as hapticImpact, success as hapticSuccess, tick as hapticTick } 
 import { fa } from "@/lib/time";
 
 import { CameraStage, Notice } from "./ScannerOverlay";
-import { HINTS, livePrompt } from "./prompts";
+import { HINTS } from "./prompts";
 
-type Pose = "front" | "side" | "other" | "near";
-const STEPS: { pose: Pose; label: string }[] = [
-  { pose: "front", label: "مستقیم به دوربین نگاه کنید" },
-  { pose: "side", label: "سر را کمی به یک طرف بچرخانید" },
-  { pose: "other", label: "حالا سر را کمی به طرف دیگر بچرخانید" },
-  { pose: "front", label: "دوباره مستقیم نگاه کنید" },
-  { pose: "near", label: "کمی نزدیک‌تر بیایید و مستقیم نگاه کنید" },
-];
+const LABELS: Record<Pose, string> = { front: "مستقیم به دوربین نگاه کنید", side: "سر را کمی به یک طرف بچرخانید", other: "حالا سر را کمی به طرف دیگر بچرخانید" };
+const TOTAL = ENROLL_POSES.length;
 /** Samples of one person stay this close to the first one; anything farther is another face or a bad frame. */
-const SAME_PERSON = 0.6;
+const SAME_PERSON = 0.62;
 const MAX_REJECTS = 5;
-
-/** `side` is the direction of the first turn (+1 or −1), so the second turn is the opposite one. Turning both ways is also what shows a real head rather than a picture. */
-function poseOk(pose: Pose, f: Frame, base: number, side: number, nearSize: number): boolean {
-  const d = f.yaw - base;
-  const turned = Math.abs(d) >= 0.05 && Math.abs(d) <= 0.32;
-  if (pose === "side") return turned;
-  if (pose === "other") return turned && Math.sign(d) === -side;
-  return Math.abs(d) < 0.07 && (pose !== "near" || f.size >= nearSize);
-}
+const MAX_MISSES = 4;
 
 type Stage = { kind: "scan"; prompt: string; tone: "idle" | "good" | "warn"; step: number; busy: boolean } | { kind: "done" } | { kind: "fail"; title: string; body: string; retry: boolean };
 
-/** Takes several good samples of one employee's face and stores only their numeric templates, encrypted. */
+/** Takes a few good samples of one employee's face and stores only their numeric templates, encrypted. */
 export function EnrollFlow({ employeeId }: { employeeId: string }) {
   const employee = getDB().employees.find((e) => e.id === employeeId);
   const [stage, setStage] = useState<Stage>({ kind: "scan", prompt: HINTS.none, tone: "idle", step: 0, busy: false });
@@ -42,17 +28,17 @@ export function EnrollFlow({ employeeId }: { employeeId: string }) {
 
   useEffect(() => {
     const cfg = getDB().settings.face;
-    // First a still, straight face: it gives the reference the turns are measured from.
-    let live: LiveState = startLiveness([]);
     const samples: number[][] = [];
     let photo: string | undefined;
+    let baseYaw = 0;
+    let side = 0;
     let steady = 0;
     let busy = false;
     let alive = true;
     let pauseUntil = 0;
-    let side = 0;
-    let nearSize = 0;
+    let stepSince = 0;
     let rejects = 0;
+    let misses = 0;
     let shown = "";
     const show = (prompt: string, tone: "idle" | "good" | "warn", isBusy = false) => {
       const key = `${prompt}|${samples.length}|${isBusy}`;
@@ -66,37 +52,43 @@ export function EnrollFlow({ employeeId }: { employeeId: string }) {
       if (alive) setStage({ kind: "fail", title, body, retry });
     };
 
-    const take = async () => {
+    const take = async (forced: boolean) => {
       busy = true;
       show("در حال ثبت نمونه…", "good", true);
-      const step = STEPS[samples.length];
-      const r = await capture(samples.length === 0);
+      const index = samples.length;
+      const pose = ENROLL_POSES[index];
+      const r = await capture(index === 0);
       if (!alive) return;
-      // The head may have moved between the prompt and the capture: only a frame in the asked pose is kept.
-      if (r.ok && poseOk(step.pose, r.frame, live.baseYaw, side, nearSize)) {
-        if (samples.length === 0) {
-          const others = (await loadEnrolled()).filter((e) => e.employeeId !== employeeId);
-          const m = matchFace(r.d, others, cfg.matchThreshold, 0);
-          if (m.employeeId) {
-            const name = getDB().employees.find((e) => e.id === m.employeeId)?.fullName ?? "کارمند دیگر";
-            return fail("این چهره قبلاً ثبت شده است", `این چهره با الگوی «${name}» مطابقت دارد و برای کارمند دیگری قابل ثبت نیست.`, false);
-          }
-          photo = r.thumb;
-          nearSize = Math.min(0.75, Math.max(cfg.minFaceSize + 0.05, r.frame.size + 0.04));
-          samples.push(r.d);
-          hapticTick();
-        } else if (euclidean(r.d, samples[0]) <= SAME_PERSON) {
-          if (step.pose === "side") side = Math.sign(r.frame.yaw - live.baseYaw);
-          samples.push(r.d);
-          hapticTick();
-        } else if (++rejects >= MAX_REJECTS) {
-          return fail("نمونه‌ها یکسان نبودند", "چهره در نمونه‌ها به اندازه کافی شبیه نبود. در نور یکنواخت و بدون ماسک یا عینک آفتابی دوباره تلاش کنید.");
+      if (!r.ok) {
+        // No single clear face in the captured frame, or the phone took too long to answer.
+        if (++misses >= MAX_MISSES) return fail("نمونه‌گیری انجام نشد", "چهره به‌روشنی دیده نشد. فقط یک نفر، در نور مناسب و نزدیک‌تر به دوربین، دوباره تلاش کنید.");
+      } else if (index === 0) {
+        const others = (await loadEnrolled()).filter((e) => e.employeeId !== employeeId);
+        const m = matchFace(r.d, others, cfg.matchThreshold, 0);
+        if (m.employeeId) {
+          const name = getDB().employees.find((e) => e.id === m.employeeId)?.fullName ?? "کارمند دیگر";
+          return fail("این چهره قبلاً ثبت شده است", `این چهره با الگوی «${name}» مطابقت دارد و برای کارمند دیگری قابل ثبت نیست.`, false);
         }
-        pauseUntil = Date.now() + 600;
+        photo = r.thumb;
+        baseYaw = r.frame.yaw;
+        samples.push(r.d);
+      } else if (!forced && !poseReached(pose, r.frame.yaw - baseYaw, side, false)) {
+        // The head moved between the prompt and the capture: wait for the pose again.
+      } else if (euclidean(r.d, samples[0]) <= SAME_PERSON) {
+        if (pose === "side") side = Math.sign(r.frame.yaw - baseYaw) || 1;
+        samples.push(r.d);
+      } else if (++rejects >= MAX_REJECTS) {
+        return fail("نمونه‌ها یکسان نبودند", "چهره در نمونه‌ها به اندازه کافی شبیه نبود. در نور یکنواخت و بدون ماسک یا عینک آفتابی دوباره تلاش کنید.");
+      }
+      if (samples.length > index) {
+        misses = 0;
+        stepSince = 0;
+        hapticTick();
+        pauseUntil = Date.now() + 350;
       }
       steady = 0;
       busy = false;
-      if (samples.length >= STEPS.length) {
+      if (samples.length >= TOTAL) {
         stopCamera();
         try {
           await enrollFace(employeeId, samples, photo, FACE_MODEL);
@@ -105,35 +97,26 @@ export function EnrollFlow({ employeeId }: { employeeId: string }) {
         } catch {
           fail("ثبت انجام نشد", "ذخیره الگوی چهره با خطا روبه‌رو شد. دوباره تلاش کنید.");
         }
-      }
+      } else if (alive) show(LABELS[ENROLL_POSES[samples.length]], "idle");
     };
 
     const off = onFrame((f) => {
-      if (!alive || busy || samples.length >= STEPS.length) return;
-      if (live.phase !== "done") {
-        live = stepLiveness(live, f, cfg);
-        if (live.phase === "failed") live = startLiveness([]);
-        if (live.phase !== "done") {
-          const p = livePrompt(live);
-          return show(p.prompt, p.tone);
-        }
-      }
-      if (f.ts < pauseUntil) return;
-      const step = STEPS[samples.length];
-      const hint = qualityHint(f, cfg);
-      // While the head is turned the face sits off-centre and looks smaller; only real obstacles stop a turn.
-      const turning = step.pose === "side" || step.pose === "other";
-      if (hint !== "hold" && !(turning && (hint === "center" || hint === "closer" || hint === "blur"))) {
+      if (!alive || busy || samples.length >= TOTAL || f.ts < pauseUntil) return;
+      const index = samples.length;
+      const pose = ENROLL_POSES[index];
+      if (f.n !== 1) {
         steady = 0;
-        return show(hint === "none" && turning ? "کمتر بچرخانید تا چهره دیده شود" : HINTS[hint], hint === "none" ? "idle" : "warn");
+        return show(f.n > 1 ? HINTS.multi : index > 0 && pose !== "front" ? "کمتر بچرخانید تا چهره دیده شود" : HINTS.none, f.n > 1 ? "warn" : "idle");
       }
-      if (!poseOk(step.pose, f, live.baseYaw, side, nearSize)) {
+      if (!stepSince) stepSince = f.ts;
+      const c = enrollCheck(pose, index, f, baseYaw, side, f.ts - stepSince, cfg);
+      if (!c.take) {
         steady = 0;
-        return show(step.label, "idle");
+        return c.hint === "pose" ? show(LABELS[pose], "idle") : show(HINTS[c.hint], "warn");
       }
       steady += 1;
-      show(step.label, "good");
-      if (steady >= 2) take();
+      show(LABELS[pose], "good");
+      if (steady >= 2 || c.forced) take(c.forced);
     });
     return () => {
       alive = false;
@@ -156,5 +139,5 @@ export function EnrollFlow({ employeeId }: { employeeId: string }) {
     };
     return <Notice icon="exclamationmark.triangle" title={stage.title} body={stage.body} action={stage.retry ? { label: "تلاش دوباره", onPress: retry } : undefined} />;
   }
-  return <CameraStage title={`ثبت چهره ${employee?.fullName ?? ""}`} prompt={stage.prompt} tone={stage.tone} steps={STEPS.length} step={stage.step} busy={stage.busy} detail={`نمونه ${fa(Math.min(stage.step + 1, STEPS.length))} از ${fa(STEPS.length)} · در نور مناسب و بدون ماسک یا عینک آفتابی`} />;
+  return <CameraStage title={`ثبت چهره ${employee?.fullName ?? ""}`} prompt={stage.prompt} tone={stage.tone} steps={TOTAL} step={stage.step} busy={stage.busy} detail={`نمونه ${fa(Math.min(stage.step + 1, TOTAL))} از ${fa(TOTAL)} · در نور مناسب و بدون ماسک یا عینک آفتابی`} />;
 }

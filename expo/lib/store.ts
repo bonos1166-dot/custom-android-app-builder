@@ -58,10 +58,16 @@ function upgradeSettings(saved: Partial<AppSettings>, now: number): { settings: 
   const d = defaultSettings(now);
   const old: Partial<AppSettings["face"]> = saved.face ?? {};
   const settings: AppSettings = { ...d, ...saved, face: { ...d.face, ...old } };
-  if ((saved.schema ?? 1) >= 2) return { settings, migrated: false };
+  const from = saved.schema ?? 1;
+  if (from >= 3) return { settings, migrated: false };
+  settings.schema = 3;
+  if (from === 2) {
+    // The second release still asked for two movements and matched tightly: take the quicker defaults, keep a threshold the owner calibrated.
+    settings.face = { ...settings.face, challenges: 1, turnDelta: d.face.turnDelta, minSharpness: d.face.minSharpness, challengeSeconds: d.face.challengeSeconds, matchThreshold: old.matchThreshold === 0.5 ? d.face.matchThreshold : settings.face.matchThreshold, margin: old.margin === 0.05 ? d.face.margin : settings.face.margin };
+    return { settings, migrated: true };
+  }
   // The first release's movement and image-quality limits were too strict for real phones: take the new ones, keep the owner's match settings.
-  settings.face = { ...d.face, matchThreshold: old.matchThreshold ?? d.face.matchThreshold, margin: old.margin ?? d.face.margin, livenessEnabled: old.livenessEnabled ?? d.face.livenessEnabled, challenges: old.challenges ?? d.face.challenges };
-  settings.schema = 2;
+  settings.face = { ...d.face, matchThreshold: old.matchThreshold == null || old.matchThreshold === 0.5 ? d.face.matchThreshold : old.matchThreshold, margin: old.margin == null || old.margin === 0.05 ? d.face.margin : old.margin, livenessEnabled: old.livenessEnabled ?? d.face.livenessEnabled };
   return { settings, migrated: true };
 }
 
