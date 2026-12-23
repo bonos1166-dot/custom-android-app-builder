@@ -55,7 +55,8 @@
       },
       "permissions": [
         "android.permission.CAMERA"
-      ]
+      ],
+      "versionCode": 2
     }
   }
 }
