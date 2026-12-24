@@ -263,7 +263,7 @@ export function defaultSettings(now: number): AppSettings {
       livenessEnabled: true,
       challenges: 1,
       blinkRatio: 0.8,
-      turnDelta: 0.07,
+      turnDelta: 0.06,
       minFaceSize: 0.2,
       minBrightness: 35,
       maxBrightness: 240,

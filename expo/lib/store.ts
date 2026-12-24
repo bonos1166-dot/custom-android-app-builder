@@ -59,8 +59,13 @@ function upgradeSettings(saved: Partial<AppSettings>, now: number): { settings: 
   const old: Partial<AppSettings["face"]> = saved.face ?? {};
   const settings: AppSettings = { ...d, ...saved, face: { ...d.face, ...old } };
   const from = saved.schema ?? 1;
-  if (from >= 3) return { settings, migrated: false };
-  settings.schema = 3;
+  if (from >= 4) return { settings, migrated: false };
+  settings.schema = 4;
+  if (from === 3) {
+    // The third release waited for a slightly larger head turn: take the quicker default unless the owner changed it.
+    if (old.turnDelta === 0.07) settings.face = { ...settings.face, turnDelta: d.face.turnDelta };
+    return { settings, migrated: true };
+  }
   if (from === 2) {
     // The second release still asked for two movements and matched tightly: take the quicker defaults, keep a threshold the owner calibrated.
     settings.face = { ...settings.face, challenges: 1, turnDelta: d.face.turnDelta, minSharpness: d.face.minSharpness, challengeSeconds: d.face.challengeSeconds, matchThreshold: old.matchThreshold === 0.5 ? d.face.matchThreshold : settings.face.matchThreshold, margin: old.margin === 0.05 ? d.face.margin : settings.face.margin };

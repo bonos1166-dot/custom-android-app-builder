@@ -47,6 +47,11 @@ export const STRAIGHT_LIMIT = 0.16;
 /** How long a blink is waited for before a head turn is asked instead. */
 export const BLINK_WAIT_MS = 3500;
 
+/** A clear turn counts on the frame it is seen; a slight one must hold for two frames, so landmark jitter never passes. */
+function turnSeen(frames: number, moved: number, turnDelta: number): boolean {
+  return frames >= 2 || (frames >= 1 && moved >= turnDelta * 1.5);
+}
+
 export function qualityHint(f: Frame, cfg: FaceSettings): Hint {
   if (f.n === 0) return "none";
   if (f.n > 1) return "multi";
@@ -114,8 +119,9 @@ export function stepLiveness(prev: LiveState, f: Frame, cfg: FaceSettings): Live
         ok = true;
         byTurn = false;
       } else if (!s.eyesClosed && f.ear > s.baseEar) s.baseEar = f.ear;
-      s.turned = Math.abs(f.yaw - s.baseYaw) >= cfg.turnDelta ? s.turned + 1 : 0;
-      if (s.turned >= 2) ok = true;
+      const moved = Math.abs(f.yaw - s.baseYaw);
+      s.turned = moved >= cfg.turnDelta ? s.turned + 1 : 0;
+      if (turnSeen(s.turned, moved, cfg.turnDelta)) ok = true;
     } else if (c === "blink") {
       // Eyes must close and open again after the prompt; a printed face never does.
       if (!s.eyesClosed && f.ear < s.baseEar * cfg.blinkRatio) s.eyesClosed = true;
@@ -134,7 +140,7 @@ export function stepLiveness(prev: LiveState, f: Frame, cfg: FaceSettings): Live
       const delta = f.yaw - s.baseYaw;
       const turned = c === "left" ? delta >= cfg.turnDelta : delta <= -cfg.turnDelta;
       s.turned = turned ? s.turned + 1 : 0;
-      ok = s.turned >= 2;
+      ok = turnSeen(s.turned, Math.abs(delta), cfg.turnDelta);
     }
     if (ok) {
       s.passed = [...s.passed, c];

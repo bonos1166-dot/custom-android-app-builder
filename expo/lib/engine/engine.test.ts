@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { matchFace } from "../face/match";
+import { isClearMatch, matchFace } from "../face/match";
 import { pickChallenges, startLiveness, stepLiveness, type Frame } from "../face/liveness";
 import { addDays, addMonths, dayKeyOf, daysOfMonth, parseClock, tsOf, weekdayOf } from "../time";
 import { defaultSettings, emptyDB, type DB, type Employee } from "../types";
@@ -148,10 +148,34 @@ describe("face matching and liveness", () => {
     feed({ ear: 0.12 }, 2);
     feed({ ear: 0.3 }, 1);
     expect(s.passed).toEqual(["blink"]);
-    feed({ yaw: 0.14 }, 3);
-    expect(s.phase).toBe("recenter");
-    feed({ yaw: 0.01 }, 1);
+    feed({ yaw: 0.14 }, 1);
+    // A clear turn counts at once, and the last movement goes straight to identification.
     expect(s.phase).toBe("done");
+  });
+  test("a slight turn must hold for two frames; jitter in one frame does not pass", () => {
+    let s = startLiveness(["any"]);
+    let t = 0;
+    const feed = (o: Partial<Frame>, n = 1) => {
+      for (let i = 0; i < n; i++) s = stepLiveness(s, frame(o, (t += 100)), cfg);
+    };
+    feed({}, 4);
+    feed({ yaw: 0.07 }, 1);
+    feed({ yaw: 0.01 }, 1);
+    expect(s.phase).toBe("challenge");
+    feed({ yaw: 0.07 }, 2);
+    expect(s.phase).toBe("done");
+  });
+  test("only a clear match is accepted from a single frame", () => {
+    const people = [{ employeeId: "a", samples: [v(0.3)] }, { employeeId: "b", samples: [v(2)] }];
+    expect(isClearMatch(matchFace(v(0.32), people, 0.54, 0.04), 0.54, 0.04)).toBe(true);
+    // Inside the threshold but close to it: accepted only after a second frame.
+    const edge = matchFace(v(0.82), people, 0.54, 0.04);
+    expect(edge.employeeId).toBe("a");
+    expect(isClearMatch(edge, 0.54, 0.04)).toBe(false);
+    // Near two people at once: the gap to the next person is too small for one frame.
+    const close = matchFace(v(0.3), [people[0], { employeeId: "c", samples: [v(0.36)] }], 0.54, 0.04);
+    expect(close.employeeId).toBe("a");
+    expect(isClearMatch(close, 0.54, 0.04)).toBe(false);
   });
   test("when no blink is seen, a head turn is asked instead and passes", () => {
     let s = startLiveness(["blink"], () => 0.1);

@@ -22,6 +22,14 @@ export function confidenceOf(distance: number, threshold: number): number {
   return Math.max(0, Math.min(100, Math.round(100 * (1 - distance / (2 * threshold)))));
 }
 
+/**
+ * A match clear enough to accept from one frame: well inside the threshold and well apart from the next person.
+ * Anything closer to the limits is checked again on a second frame.
+ */
+export function isClearMatch(m: MatchResult, threshold: number, margin: number): boolean {
+  return m.employeeId != null && m.distance <= threshold - 0.05 && m.second - m.distance >= margin + 0.04;
+}
+
 export function matchFace(desc: ArrayLike<number>, enrolled: Enrolled[], threshold: number, margin: number): MatchResult {
   const ranked = enrolled.map((e) => ({ id: e.employeeId, d: distanceTo(desc, e.samples) })).sort((a, b) => a.d - b.d);
   if (ranked.length === 0) return { employeeId: null, distance: Infinity, second: Infinity, confidence: 0, reason: "empty" };

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar, Icon, T } from "@/components/kit";
 import { impact as hapticImpact, success as hapticSuccess, tick as hapticTick } from "@/lib/haptics";
 import { pickChallenges, startLiveness, stepLiveness, type LiveState } from "@/lib/face/liveness";
-import { euclidean, matchFace } from "@/lib/face/match";
+import { euclidean, isClearMatch, matchFace } from "@/lib/face/match";
 import { capture, closeScanner, onFrame, startCamera, stopCamera, type CaptureResult } from "@/lib/face/service";
 import { loadEnrolled, logAttempt, recordPunch, type PunchResult } from "@/lib/repo";
 import { getDB } from "@/lib/store";
@@ -40,6 +40,10 @@ export function PunchFlow() {
     let live: LiveState = startLiveness(cfg.livenessEnabled ? pickChallenges(cfg.challenges) : []);
     let first: Promise<CaptureResult> | null = null;
     let finishing = false;
+    // False once the face left the frame, someone else came in, or the face jumped: the still frame then no longer vouches for who moved.
+    let unbroken = true;
+    let lastCx = -1;
+    let lastCy = -1;
     let alive = true;
     let lastFace = Date.now();
     let shown = "";
@@ -56,13 +60,24 @@ export function PunchFlow() {
       const enrolled = await loadEnrolled();
       if (enrolled.length === 0) return fail("empty");
       const a = await first;
+      const strict = (d: number[]) => matchFace(d, enrolled, cfg.matchThreshold, cfg.margin);
+      const accept = async (employeeId: string, distance: number, confidence: number) => {
+        const result = await recordPunch(employeeId, { distance, confidence, liveness: live.passed });
+        if (!alive) return;
+        if (!result.ok) return fail(result.reason, result.waitSec);
+        stopCamera();
+        hapticSuccess();
+        setView({ kind: "done", result, confidence });
+      };
+      // A clear match on the still frame, with the same face in view the whole time, needs no second look.
+      const quick = a?.ok ? strict(a.d) : null;
+      if (quick?.employeeId && unbroken && isClearMatch(quick, cfg.matchThreshold, cfg.margin)) return accept(quick.employeeId, quick.distance, quick.confidence);
       let b = await capture();
       if (!b.ok) b = await capture();
       if (!b.ok) {
         await logAttempt({ result: "unknown" });
         return fail("unknown");
       }
-      const strict = (d: number[]) => matchFace(d, enrolled, cfg.matchThreshold, cfg.margin);
       // After a movement the head may still be a little turned, so that frame only has to be the same person, not a perfect match.
       const loose = (d: number[]) => matchFace(d, enrolled, cfg.matchThreshold + 0.08, 0);
       let ma = a?.ok ? strict(a.d) : strict(b.d);
@@ -78,14 +93,7 @@ export function PunchFlow() {
         await logAttempt({ result: "unknown", distance: ma.distance });
         return fail("unknown");
       }
-      const distance = ma.distance;
-      const confidence = ma.confidence;
-      const result = await recordPunch(ma.employeeId, { distance, confidence, liveness: live.passed });
-      if (!alive) return;
-      if (!result.ok) return fail(result.reason, result.waitSec);
-      stopCamera();
-      hapticSuccess();
-      setView({ kind: "done", result, confidence });
+      return accept(ma.employeeId, ma.distance, ma.confidence);
     };
 
     const off = onFrame((f) => {
@@ -96,6 +104,13 @@ export function PunchFlow() {
       const before = live.phase;
       live = stepLiveness(live, f, cfg);
       if (before === "align" && live.phase !== "align") first = capture();
+      else if (first) {
+        if (f.n !== 1 || (lastCx >= 0 && Math.hypot(f.cx - lastCx, f.cy - lastCy) > 0.22)) unbroken = false;
+      }
+      if (f.n === 1) {
+        lastCx = f.cx;
+        lastCy = f.cy;
+      }
       if (live.phase === "failed") {
         finishing = true;
         logAttempt({ result: live.fail === "multi" ? "multi" : live.fail === "timeout" ? "timeout" : "liveness" });
