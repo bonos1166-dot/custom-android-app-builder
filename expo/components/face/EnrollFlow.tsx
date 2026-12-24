@@ -84,7 +84,7 @@ export function EnrollFlow({ employeeId }: { employeeId: string }) {
         misses = 0;
         stepSince = 0;
         hapticTick();
-        pauseUntil = Date.now() + 350;
+        pauseUntil = Date.now() + 200;
       }
       steady = 0;
       busy = false;
