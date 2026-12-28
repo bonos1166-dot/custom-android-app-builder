@@ -1,8 +1,9 @@
 // Turns the stored records of one employee and month into day rows and settlement inputs. Pure.
-import type { AbsenceRecord, AttendanceSession, DB, Employee, LeaveRecord, MonthPolicy, MonthlyObligation } from "../types";
+import type { AbsenceRecord, AttendanceSession, DB, Employee, LeaveRecord, MonthPolicy, MonthlyObligation, Shift } from "../types";
 import { policyFromSettings } from "../types";
-import { dayKeyOf, daysOfMonth, minutesOfDay, monthOf, type DayKey, type MonthKey } from "../time";
-import { isPlannedDay, sessionMinutes } from "./attendance";
+import { dayKeyOf, daysOfMonth, monthOf, type DayKey, type MonthKey } from "../time";
+import { sessionMinutes } from "./attendance";
+import { planFor, plannedMinutes, scheduleAt, shiftAttendance, type DayPlan } from "./schedule";
 import { computeSettlement, type SettlementInput, type SettlementResult } from "./settlement";
 
 export type DayStatus = "present" | "incomplete" | "leave" | "absent_j" | "absent_u" | "waiting" | "off" | "future" | "none";
@@ -10,6 +11,11 @@ export type DayStatus = "present" | "incomplete" | "leave" | "absent_j" | "absen
 export type DayInfo = {
   day: DayKey;
   planned: boolean;
+  /** The employee's planned shifts for the day (empty: rest day, closed day or holiday). */
+  shifts: Shift[];
+  plannedMin: number;
+  /** Where the plan comes from: the shop's hours, the employee's own schedule, or a change for this date. */
+  planSource: DayPlan["source"];
   holiday?: string;
   sessions: AttendanceSession[];
   workedMin: number;
@@ -37,10 +43,24 @@ export function inService(e: Employee, day: DayKey): boolean {
   return day >= e.startDay && (!e.deactivatedDay || day <= e.deactivatedDay);
 }
 
+/** The employee's planned shifts on a day. */
+export function planOf(db: DB, e: Employee, day: DayKey, policy = policyFor(db, monthOf(day))): DayPlan {
+  if (!inService(e, day)) return { shifts: [], source: "default" };
+  return planFor({ day, policy, holiday: db.holidays.some((h) => h.day === day), schedule: scheduleAt(db.schedules, e.id, day), override: db.shiftOverrides.find((o) => o.employeeId === e.id && o.day === day) });
+}
+/** Hourly wage in force for a month: the month's own rate when one was set, else the employee's rate at that time. */
+export function rateFor(e: Employee, month: MonthKey, obligation?: MonthlyObligation): number | null {
+  if (obligation?.hourlyRate != null) return obligation.hourlyRate;
+  let best: { from: MonthKey; rate: number | null } | undefined;
+  for (const r of e.rates ?? []) if (r.from <= month && (!best || r.from >= best.from)) best = r;
+  return best?.rate ?? null;
+}
+
 export function dayInfo(db: DB, e: Employee, day: DayKey, now: number, policy = policyFor(db, monthOf(day))): DayInfo {
   const today = dayKeyOf(now);
   const holiday = db.holidays.find((h) => h.day === day);
-  const planned = inService(e, day) && isPlannedDay(day, policy.weekDays, holiday ? new Set([day]) : new Set());
+  const plan = planOf(db, e, day, policy);
+  const planned = plan.shifts.length > 0;
   const sessions = db.sessions.filter((s) => s.employeeId === e.id && s.day === day && s.status !== "void").sort((a, b) => a.inAt - b.inAt);
   const closed = sessions.filter((s) => s.status === "closed");
   const workedMin = closed.reduce((sum, s) => sum + sessionMinutes(s, policy.roundStep, policy.roundMode), 0);
@@ -53,9 +73,10 @@ export function dayInfo(db: DB, e: Employee, day: DayKey, now: number, policy = 
   let lateMin = 0;
   let earlyMin = 0;
   if (planned && firstIn != null) {
-    const late = minutesOfDay(firstIn) - policy.workStart;
-    if (late > policy.graceMinutes) lateMin = late;
-    if (lastOut != null && (day < today || allClosed)) earlyMin = Math.max(0, policy.workEnd - minutesOfDay(lastOut));
+    // Each employee is held to their own shifts; with the shop's hours the day is one stretch.
+    const seen = shiftAttendance({ day, shifts: plan.shifts, sessions, now, graceMinutes: policy.graceMinutes, strict: plan.source !== "default" });
+    lateMin = seen.lateMin;
+    earlyMin = seen.earlyMin;
   }
   const full = absences.find((a) => a.kind === "full");
   let status: DayStatus;
@@ -70,6 +91,9 @@ export function dayInfo(db: DB, e: Employee, day: DayKey, now: number, policy = 
   return {
     day,
     planned,
+    shifts: plan.shifts,
+    plannedMin: plannedMinutes(plan.shifts),
+    planSource: plan.source,
     holiday: holiday?.title,
     sessions,
     workedMin,
@@ -119,7 +143,7 @@ export function monthSummary(db: DB, e: Employee, month: MonthKey, now: number):
     leaveQuotaDays: policy.leaveDaysPerMonth,
     dailyMin,
     overtimeApprovedMin: !overtime || overtime.status === "pending" ? null : overtime.status === "approved" ? overtime.approvedMinutes : 0,
-    hourlyRate: obligation?.hourlyRate ?? null,
+    hourlyRate: rateFor(e, month, obligation),
     policy,
   };
   return {

@@ -1,5 +1,5 @@
 // Decides what a recognised face means right now: check-in, check-out, or a refusal. Pure.
-import type { AttendanceSession, MonthPolicy, RoundMode } from "../types";
+import type { AttendanceSession, MonthPolicy, RoundMode, Shift } from "../types";
 import { dayKeyOf, minutesOfDay, weekdayOf, type DayKey } from "../time";
 
 export type PunchDecision =
@@ -18,6 +18,8 @@ export function decidePunch(args: {
   guardSec: number;
   policy: Pick<MonthPolicy, "workStart" | "workEnd" | "weekDays">;
   isHoliday: boolean;
+  /** This employee's own shifts today (empty on a rest day). Left out: the shop's hours apply. */
+  shifts?: Shift[];
 }): PunchDecision {
   const { now } = args;
   // A phone clock set back would let someone rewrite hours: refuse and leave it to the manager.
@@ -27,18 +29,23 @@ export function decidePunch(args: {
   }
   const today = dayKeyOf(now);
   const minute = minutesOfDay(now);
+  const shifts = args.shifts ?? (args.isHoliday || !args.policy.weekDays[weekdayOf(today)] ? [] : [{ start: args.policy.workStart, end: args.policy.workEnd }]);
   const todays = args.openSessions.filter((s) => s.day === today);
   // A check-in from an earlier day with no check-out is never closed with an invented time.
   const staleSessionIds = args.openSessions.filter((s) => s.day !== today).map((s) => s.id);
   if (todays.length > 0) {
     const session = todays.reduce((a, b) => (a.inAt > b.inAt ? a : b));
     const flags: string[] = [];
-    if (minute < args.policy.workEnd) flags.push("early_leave");
+    // Leaving before the end of the shift this presence belongs to: the last one it reached, else the next one.
+    const inMin = minutesOfDay(session.inAt);
+    const reached = shifts.filter((s) => inMin < s.end && minute > s.start);
+    const shift = reached.length ? reached[reached.length - 1] : shifts.find((s) => inMin < s.end);
+    if (shift && minute < shift.end) flags.push("early_leave");
     return { ok: true, type: "out", flags, sessionId: session.id, staleSessionIds };
   }
   const flags: string[] = [];
-  if (args.isHoliday || !args.policy.weekDays[weekdayOf(today)]) flags.push("off_day");
-  else if (minute < args.policy.workStart - 60 || minute > args.policy.workEnd) flags.push("outside_hours");
+  if (shifts.length === 0) flags.push("off_day");
+  else if (!shifts.some((s) => minute >= s.start - 60 && minute <= s.end)) flags.push("outside_hours");
   return { ok: true, type: "in", flags, staleSessionIds };
 }
 

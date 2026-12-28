@@ -61,6 +61,11 @@ export type SettlementResult = {
   steps: SettlementStep[];
 };
 
+/** Pay for recorded presence alone: hours actually worked times the hourly rate. */
+export function wageFor(minutes: number, hourlyRate: number): number {
+  return (minutes / 60) * hourlyRate;
+}
+
 export function computeSettlement(i: SettlementInput): SettlementResult {
   const p = i.policy;
   const obligationSet = i.obligationMin != null;

@@ -13,7 +13,31 @@ export type Employee = {
   /** Absences are only derived from this day on (never before the record existed). */
   trackFromDay: DayKey;
   deactivatedDay?: DayKey;
+  /** Optional hourly wage, newest last. Each entry applies from its month on, so earlier months keep the rate they had. */
+  rates?: { from: MonthKey; rate: number | null }[];
 };
+
+/** One stretch of planned work in a day, in minutes past midnight. */
+export type Shift = { start: number; end: number };
+
+/** An employee's own working plan. A new version applies from `fromDay` on; earlier days keep the version they had. */
+export type EmployeeSchedule = {
+  id: string;
+  employeeId: string;
+  fromDay: DayKey;
+  /** default: the shop's hours. weekly: one plan per weekday. cycle: a plan that repeats every `days.length` days. */
+  mode: "default" | "weekly" | "cycle";
+  /** weekly: 7 entries, index 0 = Saturday. cycle: one entry per day of the rotation. An empty entry is a rest day. */
+  days: Shift[][];
+  /** First day of the rotation. */
+  cycleStart?: DayKey;
+  /** Weekdays the rotation does not count (the shop's weekly closing days), index 0 = Saturday. */
+  cycleSkip?: boolean[];
+  updatedAt: number;
+};
+
+/** The plan of one employee on one date, replacing whatever the schedule says. An empty list is a rest day. */
+export type ShiftOverride = { id: string; employeeId: string; day: DayKey; shifts: Shift[]; note?: string };
 
 export type FaceProfile = {
   id: string;
@@ -89,8 +113,10 @@ export type AbsenceRecord = {
   kind: "full" | "partial";
   status: "unjustified" | "justified";
   reason?: string;
-  /** Created by the system because nobody clocked in on a working day. */
+  /** Created by the system because nobody clocked in on a working day, or for a planned shift. */
   auto: boolean;
+  /** Set on a system-created absence for one missed shift: that shift's start. */
+  shiftStart?: number;
   void?: boolean;
   createdAt: number;
 };
@@ -226,18 +252,20 @@ export type DB = {
   overtimes: OvertimeRecord[];
   policies: MonthPolicy[];
   holidays: Holiday[];
+  schedules: EmployeeSchedule[];
+  shiftOverrides: ShiftOverride[];
   settlements: SettlementRecord[];
   audit: AuditLog[];
   attempts: Attempt[];
   backups: BackupLog[];
 };
 
-export const TABLES = ["settings", "employees", "faces", "events", "sessions", "obligations", "leaves", "absences", "overtimes", "policies", "holidays", "settlements", "audit", "attempts", "backups"] as const;
+export const TABLES = ["settings", "employees", "faces", "events", "sessions", "obligations", "leaves", "absences", "overtimes", "policies", "holidays", "schedules", "shiftOverrides", "settlements", "audit", "attempts", "backups"] as const;
 export type TableName = (typeof TABLES)[number];
 
 export function defaultSettings(now: number): AppSettings {
   return {
-    schema: 3,
+    schema: 4,
     shopName: "کافی‌نت آریانا",
     digits: "fa",
     workStart: 8 * 60,
@@ -279,7 +307,7 @@ export function defaultSettings(now: number): AppSettings {
 }
 
 export function emptyDB(now: number): DB {
-  return { settings: defaultSettings(now), employees: [], faces: [], events: [], sessions: [], obligations: [], leaves: [], absences: [], overtimes: [], policies: [], holidays: [], settlements: [], audit: [], attempts: [], backups: [] };
+  return { settings: defaultSettings(now), employees: [], faces: [], events: [], sessions: [], obligations: [], leaves: [], absences: [], overtimes: [], policies: [], holidays: [], schedules: [], shiftOverrides: [], settlements: [], audit: [], attempts: [], backups: [] };
 }
 
 export function policyFromSettings(s: AppSettings, month: MonthKey): MonthPolicy {

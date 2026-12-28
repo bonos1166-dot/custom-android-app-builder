@@ -64,6 +64,11 @@ export function addDays(day: DayKey, n: number): DayKey {
   const j = d2j(j2d(jy, jm, jd) + n);
   return makeDayKey(j.jy, j.jm, j.jd);
 }
+/** A running day number: the difference of two is the number of days between them. */
+export function dayNumber(day: DayKey): number {
+  const { jy, jm, jd } = parts(day);
+  return j2d(jy, jm, jd);
+}
 export function addMonths(month: MonthKey, n: number): MonthKey {
   const [jy, jm] = month.split("-").map(Number);
   const total = jy * 12 + (jm - 1) + n;
@@ -113,6 +118,12 @@ export function parseClock(s: string): number | null {
   const h = Number(m[1]);
   const mi = Number(m[2]);
   return h < 24 && mi < 60 ? h * 60 + mi : null;
+}
+/** Like parseClock, and a bare hour ("8", "16") counts as that hour sharp. */
+export function parseShiftClock(s: string): number | null {
+  const t = toLatinDigits(s).trim();
+  if (/^\d{1,2}$/.test(t)) return Number(t) < 24 ? Number(t) * 60 : null;
+  return parseClock(t);
 }
 /** Minutes as hours:minutes, e.g. 495 → "۸:۱۵". */
 export function hm(min: number): string {
